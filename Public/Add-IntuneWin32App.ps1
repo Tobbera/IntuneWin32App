@@ -515,8 +515,7 @@ function Add-IntuneWin32App {
                 Write-Verbose -Message "Attempting to create Win32 app using constructed body converted to JSON content"
                 $Win32MobileAppRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps" -Body ($Win32AppBody | ConvertTo-Json)
                 if ($Win32MobileAppRequest.'@odata.type' -notlike "#microsoft.graph.win32LobApp") {
-                    Write-Warning -Message "Failed to create Win32 app using constructed body. Passing converted body as JSON to output."
-                    Write-Warning -Message ($Win32AppBody | ConvertTo-Json)
+                    Write-Warning -Message "Failed to create Win32 app. Body omitted."
                     throw "Failed to create Win32 app using constructed body"
                 }
                 else {
@@ -590,7 +589,7 @@ function Add-IntuneWin32App {
                                             Invoke-AzureCopyUtility @SplatArgs
                                         }
                                         catch [System.Exception] {
-                                            Write-Verbose -Message "AzCopy.exe transfer method failed with exception message: $($_.Exception.Message)"
+                                            Write-Verbose -Message "AzCopy transfer failed; using native upload."
                                             Write-Verbose -Message "Falling back to native method"
                                             Invoke-AzureStorageBlobUpload -StorageUri $ContentVersionsFiles.azureStorageUri -FilePath $IntuneWinFilePath -Resource $FilesUri
                                         }

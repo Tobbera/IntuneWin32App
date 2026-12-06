@@ -68,7 +68,7 @@ function New-ClientCertificateAccessToken {
             }
 
             # Create JWT claims (payload)
-            $Now = [Math]::Floor([decimal](Get-Date (Get-Date).ToUniversalTime() -UFormat "%s"))
+            $Now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
             $CreateDate = $Now
             $ExpiryDate = $CreateDate + 600  # Token valid for 10 minutes
 
@@ -92,69 +92,22 @@ function New-ClientCertificateAccessToken {
             $JWTToSign = "$($JWTHeaderEncoded).$($JWTPayloadEncoded)"
             $JWTBytesToSign = [System.Text.Encoding]::UTF8.GetBytes($JWTToSign)
 
-            # Get the private key and sign the JWT
+            # Sign using the actual installed key. Never export private key material.
+            $RSA=$null
             try {
-                # Try to get RSA private key (works for both PowerShell 5.1 and 7.x)
-                if ($ClientCertificate.PrivateKey -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
-                    $RSA = $ClientCertificate.PrivateKey
-                    $RSAType = "RSACryptoServiceProvider"
+                $RSA=[Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($ClientCertificate)
+                if (-not $RSA) {throw 'Certificate does not provide an RSA private key.'}
+                if ($RSA -is [Security.Cryptography.RSACryptoServiceProvider]) {
+                    $sha=[Security.Cryptography.SHA256]::Create()
+                    try {$Signature=$RSA.SignHash($sha.ComputeHash($JWTBytesToSign),'SHA256')}
+                    finally {$sha.Dispose()}
+                } else {
+                    $Signature=$RSA.SignData($JWTBytesToSign,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
                 }
-                elseif ($ClientCertificate.PrivateKey -is [System.Security.Cryptography.RSA]) {
-                    $RSA = $ClientCertificate.PrivateKey
-                    $RSAType = "RSA"
-                }
-                else {
-                    # For newer certificate types, use GetRSAPrivateKey method
-                    $RSA = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($ClientCertificate)
-                    $RSAType = "RSA"
-                }
-
-                if ($null -eq $RSA) {
-                    throw "Unable to retrieve RSA private key from certificate"
-                }
-
-                Write-Verbose -Message "Successfully retrieved RSA private key from certificate (Type: $($RSAType))"
-
-                # Sign the JWT - different methods for different RSA types
-                if ($RSAType -eq "RSACryptoServiceProvider") {
-                    # PowerShell 5.1 compatible method
-                    # The issue might be that the certificate's CSP doesn't support SHA256
-                    # Try to export and re-import the key to ensure it uses a compatible CSP
-                    try {
-                        # Check if this is an old CSP that doesn't support SHA256
-                        $CspKeyContainerInfo = $RSA.CspKeyContainerInfo
-                        Write-Verbose -Message "CSP Provider: $($CspKeyContainerInfo.ProviderName) (Type: $($CspKeyContainerInfo.ProviderType))"
-                        
-                        # Export the parameters and create a new RSA provider with SHA256-compatible CSP
-                        $RSAParameters = $RSA.ExportParameters($true)
-                        $NewRSA = New-Object System.Security.Cryptography.RSACryptoServiceProvider
-                        $NewRSA.ImportParameters($RSAParameters)
-                        
-                        # Compute hash and sign with the new provider
-                        $SHA256 = [System.Security.Cryptography.SHA256]::Create()
-                        $Hash = $SHA256.ComputeHash($JWTBytesToSign)
-                        $SHA256.Dispose()
-                        
-                        # Try SignHash with the new provider
-                        $Signature = $NewRSA.SignHash($Hash, "SHA256")
-                        $NewRSA.Dispose()
-                    }
-                    catch {
-                        throw "RSACryptoServiceProvider signing failed: $($_). Your certificate might be using an older cryptographic service provider that doesn't support SHA256."
-                    }
-                }
-                else {
-                    # PowerShell 7.x method using HashAlgorithmName
-                    $Signature = $RSA.SignData($JWTBytesToSign, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1)
-                }
-                
-                $SignatureEncoded = [Convert]::ToBase64String($Signature).TrimEnd('=').Replace('+', '-').Replace('/', '_')
-
-                Write-Verbose -Message "JWT signature created successfully"
-            }
-            catch {
-                throw "Failed to sign JWT with certificate private key: $($_)"
-            }
+                $SignatureEncoded=[Convert]::ToBase64String($Signature).TrimEnd('=').Replace('+','-').Replace('/','_')
+            } catch {
+                throw 'Unable to sign client assertion with the installed certificate. Verify RSA/SHA256 support and key access.'
+            } finally {if ($RSA) {$RSA.Dispose()}}
 
             # Create final JWT
             $JWT = "$($JWTHeaderEncoded).$($JWTPayloadEncoded).$($SignatureEncoded)"

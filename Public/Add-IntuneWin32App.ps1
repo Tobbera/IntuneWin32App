@@ -482,8 +482,8 @@ function Add-IntuneWin32App {
                 }
 
                 # Validate that correct detection rules have been passed on command line, only 1 PowerShell script based detection rule is allowed
-                if (($DetectionRule.'@odata.type' -contains "#microsoft.graph.win32LobAppPowerShellScriptDetection") -and (@($DetectionRule | Where-Object { $_.'@odata.type' -eq "#microsoft.graph.win32LobAppPowerShellScriptDetection" }).Count -gt 1)) {
-                    throw "Multiple PowerShell Script detection rules were detected, this is not a supported configuration"
+                if (($DetectionRule.'@odata.type' -contains "#microsoft.graph.win32LobAppPowerShellScriptDetection") -and (@($DetectionRule).Count -gt 1)) {
+                    throw "PowerShell script detection must be the only detection rule"
                 }
 
                 # Add detection rules to Win32 app body object
@@ -513,7 +513,7 @@ function Add-IntuneWin32App {
 
                 # Create the Win32 app
                 Write-Verbose -Message "Attempting to create Win32 app using constructed body converted to JSON content"
-                $Win32MobileAppRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps" -Body ($Win32AppBody | ConvertTo-Json)
+                $Win32MobileAppRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps" -Body ($Win32AppBody | ConvertTo-Json -Depth 20)
                 if ($Win32MobileAppRequest.'@odata.type' -notlike "#microsoft.graph.win32LobApp") {
                     Write-Warning -Message "Failed to create Win32 app. Body omitted."
                     throw "Failed to create Win32 app using constructed body"
@@ -570,35 +570,8 @@ function Add-IntuneWin32App {
                                 $ContentVersionsFiles = Wait-IntuneWin32AppFileProcessing -Stage "AzureStorageUriRequest" -Resource $FilesUri
 
                                 # Upload .intunewin file to Azure Storage blob
-                                if ($PSBoundParameters["UseAzCopy"]) {
-                                    $ContentSize = [System.Math]::Round($Win32AppFileBody.size / 1MB, 2)
-                                    if ($ContentSize -lt 100) {
-                                        Write-Verbose -Message "Content size is less than 100MB, falling back to using native method for file transfer"
-                                        Invoke-AzureStorageBlobUpload -StorageUri $ContentVersionsFiles.azureStorageUri -FilePath $IntuneWinFilePath -Resource $FilesUri
-                                    }
-                                    else {
-                                        try {
-                                            Write-Verbose -Message "Using AzCopy.exe method for file transfer"
-                                            $SplatArgs = @{
-                                                StorageUri = $ContentVersionsFiles.azureStorageUri
-                                                FilePath = $IntuneWinFilePath
-                                                Resource = $FilesUri
-                                                WindowStyle = $AzCopyWindowStyle
-                                                ErrorAction = "Stop"
-                                            }
-                                            Invoke-AzureCopyUtility @SplatArgs
-                                        }
-                                        catch [System.Exception] {
-                                            Write-Verbose -Message "AzCopy transfer failed; using native upload."
-                                            Write-Verbose -Message "Falling back to native method"
-                                            Invoke-AzureStorageBlobUpload -StorageUri $ContentVersionsFiles.azureStorageUri -FilePath $IntuneWinFilePath -Resource $FilesUri
-                                        }
-                                    }
-                                }
-                                else {
-                                    Write-Verbose -Message "Using native method for file transfer"
-                                    Invoke-AzureStorageBlobUpload -StorageUri $ContentVersionsFiles.azureStorageUri -FilePath $IntuneWinFilePath -Resource $FilesUri
-                                }
+                                if ($UseAzCopy) { Write-Warning 'AzCopy disabled in this pinned build; using native upload without external downloads.' }
+                                Invoke-AzureStorageBlobUpload -StorageUri $ContentVersionsFiles.azureStorageUri -FilePath $IntuneWinFilePath -Resource $FilesUri
 
                                 # Retrieve encryption meta data from .intunewin file
                                 $IntuneWinEncryptionInfo = [ordered]@{
@@ -616,7 +589,7 @@ function Add-IntuneWin32App {
 
                                 # Create file commit request
                                 $CommitResource = "mobileApps/$($Win32MobileAppRequest.id)/microsoft.graph.win32LobApp/contentVersions/$($Win32MobileAppContentVersionRequest.id)/files/$($Win32MobileAppFileContentRequest.id)/commit"
-                                $Win32AppFileCommitRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/$($CommitResource)" -Body ($IntuneWinFileEncryptionInfo | ConvertTo-Json)
+                                $Win32AppFileCommitRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/$($CommitResource)" -Body ($IntuneWinFileEncryptionInfo | ConvertTo-Json -Depth 10)
 
                                 # Wait for Intune service to process the commit file request
                                 Write-Verbose -Message "Waiting for Intune service to process the commit file request"

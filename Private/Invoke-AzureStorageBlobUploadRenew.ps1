@@ -1,47 +1,18 @@
+# Adapted from upstream PR #246 / #221. Resource is already route-qualified.
 function Invoke-AzureStorageBlobUploadRenew {
-    <#
-    .SYNOPSIS
-        Renew the SAS URI.
-
-    .DESCRIPTION
-        Renew the SAS URI.
-
-        This is a modified function that was originally developed by Dave Falkus and is available here:
-        https://github.com/microsoftgraph/powershell-intune-samples/blob/master/LOB_Application/Win32_Application_Add.ps1
-
-    .NOTES
-        Author:      Nickolaj Andersen
-        Contact:     @NickolajA
-        Created:     2020-01-04
-        Updated:     2024-06-03
-
-        Version history:
-        1.0.0 - (2020-01-04) Function created
-        1.0.1 - (2021-03-15) Fixed an issue where SAS Uri renewal wasn't working correctly
-        1.0.2 - (2024-06-03) Added loop to check the status of the SAS URI renewal
-        1.0.3 - (2026-11-03) Fixed duplicate deviceAppManagement segment in resource path, the Resource parameter already contains it (#222)
-    #>
-    param(
-        [parameter(Mandatory = $true)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Resource
-    )
-    $RenewSASURIRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "$($Resource)/renewUpload" -Body "{}"
-
-    # Loop to wait for the renewal process to complete and check the status
-    $attempts = 0
-    $maxAttempts = 3
-    $waitTime = 5 # seconds
-
-    while ($attempts -lt $maxAttempts) {
-        $FilesProcessingRequest = Invoke-MSGraphOperation -Get -APIVersion "Beta" -Resource "$($Resource)"
-        if ($FilesProcessingRequest.uploadState -eq "azureStorageUriRenewalSuccess") {
-            return $FilesProcessingRequest.azureStorageUri
-        } elseif ($FilesProcessingRequest.uploadState -eq "azureStorageUriRenewalFailed") {
-            throw "SAS Uri renewal failed"
-        }
-        $attempts++
-        Start-Sleep -Seconds $waitTime
+    param([Parameter(Mandatory)][string]$Resource)
+    if ($Resource -notmatch '^deviceAppManagement/mobileApps/[^?]+/files/[^/?]+$') {
+        throw 'Invalid Intune content file resource for SAS renewal.'
     }
-    throw "SAS Uri renewal did not complete in the expected time"
+    $null=Invoke-MSGraphOperation -Post -APIVersion Beta -Resource "$Resource/renewUpload" -Body '{}'
+    for ($i=0;$i -lt 24;$i++) {
+        $result=Invoke-MSGraphOperation -Get -APIVersion Beta -Resource $Resource
+        if ($result.uploadState -eq 'azureStorageUriRenewalSuccess') {
+            Assert-IntuneStorageUri $result.azureStorageUri
+            return $result.azureStorageUri
+        }
+        if ($result.uploadState -in @('azureStorageUriRenewalFailed','azureStorageUriRenewalTimedOut')) {throw 'SAS renewal failed.'}
+        if ($i -lt 23) {Start-Sleep -Seconds 5}
+    }
+    throw 'SAS renewal did not complete within the polling limit.'
 }

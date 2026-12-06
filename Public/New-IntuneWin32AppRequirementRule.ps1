@@ -51,9 +51,9 @@ function New-IntuneWin32AppRequirementRule {
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
-        [parameter(Mandatory = $false, HelpMessage = "Specify the architecture as a requirement for the Win32 app.")]
+        [parameter(Mandatory = $true, HelpMessage = "Specify the architecture as a requirement for the Win32 app.")]
         [ValidateNotNullOrEmpty()]
-        [ValidateSet("x64", "x86", "arm64", "x64x86", "AllWithARM64")]
+        [ValidateSet("x64", "x86", "arm64", "x64x86", "AllWithARM64", "All")]
         [string]$Architecture = "AllWithARM64",
 
         [parameter(Mandatory = $true, HelpMessage = "Specify the minimum supported Windows release version as a requirement for the Win32 app.")]
@@ -85,6 +85,7 @@ function New-IntuneWin32AppRequirementRule {
             "x86" = "x86"
             "arm64" = "arm64"
             "x64x86" = "x64,x86"
+            "All" = "x64,x86"
             "AllWithARM64" = "x64,x86,arm64"
         }
 

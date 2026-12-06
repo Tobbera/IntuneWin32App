@@ -1,0 +1,12 @@
+name: Windows modernization checks
+on:
+  push:
+  pull_request:
+jobs:
+  offline:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Native auth and upload offline
+        shell: powershell
+        run: .\tests\Modernization.Tests.ps1

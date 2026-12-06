@@ -208,7 +208,7 @@ function New-IntuneWin32AppRequirementRuleScript {
 
         [parameter(Mandatory = $true, ParameterSetName = "Float", HelpMessage = "Specify the detection match value.")]
         [ValidateNotNullOrEmpty()]
-        [ValidateSet("^((\+|-)?(0|([1-9][0-9]*))(\.[0-9]+)?)$")]
+        [ValidatePattern("^((\+|-)?(0|([1-9][0-9]*))(\.[0-9]+)?)$")]
         [string]$FloatValue,
 
         [parameter(Mandatory = $true, ParameterSetName = "Version", HelpMessage = "Specify the detection match value.")]

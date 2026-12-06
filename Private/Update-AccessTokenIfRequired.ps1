@@ -80,7 +80,7 @@ function Update-AccessTokenIfRequired {
             }
         }
         catch {
-            throw "Silent token renewal failed: $($_). Please re-authenticate using Connect-MSIntuneGraph"
+            throw "Silent token renewal failed. Please re-authenticate using Connect-MSIntuneGraph."
         }
 
         # Update authentication header with the renewed token

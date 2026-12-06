@@ -1,0 +1,44 @@
+# Shared Graph transport. Retry only explicit throttling and safe reads.
+# Never emit authorization, request bodies, response bodies, or full URLs.
+function Invoke-IntuneGraphHttp {
+    param([string]$Uri,[string]$Method,$Body,[string]$ContentType='application/json')
+    $u=$null
+    if (-not [uri]::TryCreate($Uri,[UriKind]::Absolute,[ref]$u) -or $u.Scheme -ne 'https' -or
+        $u.Host -ne 'graph.microsoft.com' -or -not $u.IsDefaultPort -or $u.UserInfo -or $u.Fragment -or
+        $u.AbsolutePath -notmatch '^/(beta|v1\.0)/') {
+        throw 'Invalid Microsoft Graph request destination.'
+    }
+    for ($attempt=1;$attempt -le 6;$attempt++) {
+        Update-AccessTokenIfRequired
+        if (-not $Global:AuthenticationHeader.Authorization) {throw 'Graph authorization is missing.'}
+        $p=@{Uri=$Uri;Method=$Method;Headers=@{Authorization=$Global:AuthenticationHeader.Authorization};ErrorAction='Stop';Verbose=$false;Debug=$false;TimeoutSec=120;MaximumRedirection=0}
+        if ($Method -in @('POST','PATCH','PUT')) {
+            if ($Body -is [string] -and $ContentType -like 'application/json*') {
+                $p.Body=[Text.Encoding]::UTF8.GetBytes($Body)
+                $p.ContentType='application/json; charset=utf-8'
+            } else {$p.Body=$Body;$p.ContentType=$ContentType}
+        }
+        try {
+            return Invoke-RestMethod @p
+        } catch {
+            $status=0
+            $response=$_.Exception.Response
+            if ($response -and $response.StatusCode) {$status=[int]$response.StatusCode}
+            $retry=$status -eq 429 -or ($Method -eq 'GET' -and $status -in @(502,503,504))
+            if (-not $retry -or $attempt -eq 6) {
+                throw "Microsoft Graph $Method failed (HTTP $status). Inspect the service and publication journal before retrying."
+            }
+            $seconds=0
+            $header=$response.Headers['Retry-After']
+            if (-not [int]::TryParse([string]$header,[ref]$seconds) -or $seconds -lt 1) {
+                $date=[DateTimeOffset]::MinValue
+                if ([DateTimeOffset]::TryParse([string]$header,[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeUniversal,[ref]$date)) {
+                    $seconds=[Math]::Max(1,[int][Math]::Ceiling(($date-[DateTimeOffset]::UtcNow).TotalSeconds))
+                } else {$seconds=[int][Math]::Pow(2,$attempt)}
+            }
+            if ($seconds -gt 300) {throw 'Graph requested a retry delay longer than 300 seconds; retry later.'}
+            Write-Warning "Microsoft Graph HTTP $status; retry $attempt of 5."
+            Start-Sleep -Seconds $seconds
+        }
+    }
+}

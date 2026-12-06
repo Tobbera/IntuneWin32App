@@ -174,7 +174,7 @@ function New-ClientCertificateAccessToken {
             Write-Verbose -Message "Requesting access token from Entra ID"
 
             try {
-                $TokenResponse = Invoke-RestMethod -Method Post -Uri $TokenUri -Body $TokenBody -ContentType "application/x-www-form-urlencoded" -ErrorAction Stop
+                $TokenResponse = Invoke-RestMethod -Method Post -Uri $TokenUri -Body $TokenBody -ContentType "application/x-www-form-urlencoded" -TimeoutSec 60 -MaximumRedirection 0 -ErrorAction Stop -Verbose:$false -Debug:$false
 
                 # Validate the result
                 if (-not $TokenResponse.access_token) {
@@ -200,35 +200,13 @@ function New-ClientCertificateAccessToken {
                 return $TokenResponse
             }
             catch {
-                $ErrorMessage = "Failed to retrieve access token from Entra ID: $($_)"
-                
-                # Try to extract more detailed error information
-                if ($_.Exception.Response) {
-                    try {
-                        $StreamReader = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream())
-                        $ErrorDetails = $StreamReader.ReadToEnd()
-                        $StreamReader.Close()
-                        
-                        if ($ErrorDetails) {
-                            $ErrorObject = $ErrorDetails | ConvertFrom-Json -ErrorAction SilentlyContinue
-                            if ($ErrorObject.error_description) {
-                                $ErrorMessage += " Details: $($ErrorObject.error_description)"
-                            }
-                            elseif ($ErrorObject.error) {
-                                $ErrorMessage += " Error: $($ErrorObject.error)"
-                            }
-                        }
-                    }
-                    catch {
-                        # If we can't parse the error, just use the original message
-                    }
-                }
-                
-                throw $ErrorMessage
+                $status=0
+                if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {$status=[int]$_.Exception.Response.StatusCode}
+                throw "Failed to retrieve Entra token (HTTP $status)."
             }
         }
         catch {
-            throw "Error in client certificate authentication: $($_)"
+            throw "Client certificate authentication failed (sensitive details omitted)."
         }
     }
 }

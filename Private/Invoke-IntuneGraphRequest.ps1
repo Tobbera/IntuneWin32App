@@ -67,66 +67,6 @@ function Invoke-IntuneGraphRequest {
         [string]$ContentType = "application/json; charset=utf-8"
     )
 
-    # Retry parameters
-    $RetryCount = 8
-    $RetryDelayRange = @{ Min = 7; Max = 30 }
-    $TransientErrors = "TransientError|Timeout|ServiceUnavailable|TooManyRequests|429|503"
-
-    for ($Attempt = 1; $Attempt -le $RetryCount; $Attempt++) {
-        try {
-            # Construct full URI
-            $GraphURI = "https://graph.microsoft.com/$($APIVersion)/$($Route)/$($Resource)"
-            Write-Verbose -Message "$($Method) $($GraphURI)"
-
-            # Call Graph API and get JSON response
-            switch ($Method) {
-                "GET" {
-                    $GraphResponse = Invoke-RestMethod -Uri $GraphURI -Headers $Global:AuthenticationHeader -Method $Method -ErrorAction Stop -Verbose:$false
-                }
-                "POST" {
-                    $GraphResponse = Invoke-RestMethod -Uri $GraphURI -Headers $Global:AuthenticationHeader -Method $Method -Body $Body -ContentType $ContentType -ErrorAction Stop -Verbose:$false
-                }
-                "PATCH" {
-                    $GraphResponse = Invoke-RestMethod -Uri $GraphURI -Headers $Global:AuthenticationHeader -Method $Method -Body $Body -ContentType $ContentType -ErrorAction Stop -Verbose:$false
-                }
-                "DELETE" {
-                    $GraphResponse = Invoke-RestMethod -Uri $GraphURI -Headers $Global:AuthenticationHeader -Method $Method -ErrorAction Stop -Verbose:$false
-                }
-            }
-
-            # If successful, return the response
-            return $GraphResponse
-
-        }
-        catch [System.Net.WebException] {
-            # Handle WebException for transient errors
-            $StatusCode = $_.Exception.Response.StatusCode
-            if ($StatusCode -eq 429 -or $StatusCode -eq 503) {
-                $RetryDelay = Get-Random -Minimum $RetryDelayRange.Min -Maximum $RetryDelayRange.Max
-                Write-Warning "Request failed with status code [$StatusCode]. Retrying in [$RetryDelay] seconds... (Attempt [$Attempt] of [$RetryCount])"
-                Start-Sleep -Seconds $RetryDelay
-                continue
-            }
-
-            # Handle non-retryable WebException
-            Write-Warning "Non-retryable WebException occurred. Status code: [$StatusCode]. Message: [$($_.Exception.Message)]"
-            throw $_
-        }
-        catch {
-            # Handle other exceptions (e.g., transient error patterns)
-            if ($_.Exception.Message -match $TransientErrors) {
-                $RetryDelay = Get-Random -Minimum $RetryDelayRange.Min -Maximum $RetryDelayRange.Max
-                Write-Warning "Transient error detected. Retrying in [$RetryDelay] seconds... (Attempt [$Attempt] of [$RetryCount])"
-                Start-Sleep -Seconds $RetryDelay
-                continue
-            }
-
-            # Handle non-retryable errors
-            Write-Warning "Non-retryable error occurred. Message: [$($_.Exception.Message)]"
-            throw $_
-        }
-    }
-
-    # All retries failed
-    throw "Graph request failed after [$RetryCount] attempts. Aborting."
+    # Compatibility wrapper: unlike Invoke-MSGraphOperation, preserve envelope.
+    return Invoke-IntuneGraphHttp -Uri "https://graph.microsoft.com/$APIVersion/$Route/$Resource" -Method $Method -Body $Body -ContentType $ContentType
 }

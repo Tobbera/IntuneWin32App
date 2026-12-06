@@ -160,7 +160,7 @@ function Connect-MSIntuneGraph {
                     Write-Verbose -Message "Successfully refreshed access token silently"
                 }
                 catch {
-                    Write-Warning -Message "Silent token refresh failed: $($_). Falling back to standard authentication"
+                    Write-Warning -Message "Silent token refresh failed; attempting the requested authentication flow."
                 }
             }
             else {
@@ -169,6 +169,8 @@ function Connect-MSIntuneGraph {
         }
 
         if (-not($RefreshCompleted)) {
+            Remove-Variable -Name AccessToken,AuthenticationHeader,AccessTokenTenantID,AccessTokenClientID -Scope Global -ErrorAction SilentlyContinue
+            $Script:IntuneGraphConnection=$null
             try {
                 switch ($PSCmdlet.ParameterSetName) {
                     "Interactive" {
@@ -208,7 +210,7 @@ function Connect-MSIntuneGraph {
             }
             catch {
                 $ErrorRecord = New-Object -TypeName "System.Management.Automation.ErrorRecord" -ArgumentList @(
-                    (New-Object -TypeName "System.Exception" -ArgumentList "An error occurred while retrieving access token using authentication flow '$($PSCmdlet.ParameterSetName)': $($_)"),
+                    (New-Object -TypeName "System.Exception" -ArgumentList "Authentication failed using flow '$($PSCmdlet.ParameterSetName)' (sensitive details omitted)."),
                     "AccessTokenRetrievalFailed",
                     [System.Management.Automation.ErrorCategory]::AuthenticationError,
                     $TenantID

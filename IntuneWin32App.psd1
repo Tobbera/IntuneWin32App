@@ -11,7 +11,7 @@
 RootModule = 'IntuneWin32App.psm1'
 
 # Version number of this module.
-ModuleVersion = '1.4.4'
+ModuleVersion = '1.5.0.2'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -29,7 +29,7 @@ CompanyName = 'MSEndpointMgr.com'
 Copyright = '(c) 2020 Nickolaj Andersen. All rights reserved.'
 
 # Description of the functionality provided by this module
-Description = 'Provides a set of functions to manage Win32 apps in Microsoft Endpoint Manager (Intune).'
+Description = 'Tobbera Modified Build - Win32 app management for Microsoft Intune, based on MSEndpointMgr upstream 1.5.0.'
 
 # Minimum version of the Windows PowerShell engine required by this module
 PowerShellVersion = '5.0'
@@ -50,7 +50,7 @@ PowerShellVersion = '5.0'
 # ProcessorArchitecture = ''
 
 # Modules that must be imported into the global environment prior to importing this module
-RequiredModules = @("MSAL.PS")
+# RequiredModules = @("MSAL.PS")
 
 # Assemblies that must be loaded prior to importing this module
 # RequiredAssemblies = @()
@@ -99,6 +99,8 @@ FunctionsToExport = @("Add-IntuneWin32App",
                       "New-IntuneWin32AppSupersedence",
                       "Remove-IntuneWin32App",
                       "Remove-IntuneWin32AppAssignment",
+                      "Remove-IntuneWin32AppAssignmentAllDevices",
+                      "Remove-IntuneWin32AppAssignmentAllUsers",
                       "Remove-IntuneWin32AppAssignmentGroup",
                       "Remove-IntuneWin32AppDependency",
                       "Remove-IntuneWin32AppSupersedence",
@@ -142,6 +144,14 @@ PrivateData = @{
 
         # ReleaseNotes of this module
         # ReleaseNotes = ''
+        
+        # Files and folders to exclude when publishing to PowerShell Gallery
+        Exclude = @(
+            'Tests/*'
+            'Development/*'
+            'Samples/*'
+            '.gitignore'
+        )
 
     } # End of PSData hashtable
 
@@ -154,4 +164,3 @@ PrivateData = @{
 # DefaultCommandPrefix = ''
 
 }
-

@@ -27,7 +27,7 @@ function New-IntuneWin32AppSupersedence {
         [parameter(Mandatory = $true, HelpMessage = "Specify the ID for an existing Win32 application.")]
         [ValidateNotNullOrEmpty()]
         [string]$ID,
-        
+
         [parameter(Mandatory = $true, HelpMessage = "Specify the supersedence behavior, use Replace for uninstall and Update for when updating an app.")]
         [ValidateNotNullOrEmpty()]
         [ValidateSet("Replace", "Update")]
@@ -35,18 +35,12 @@ function New-IntuneWin32AppSupersedence {
     )
     Begin {
         # Ensure required authentication header variable exists
-        if ($Global:AuthenticationHeader -eq $null) {
-            Write-Warning -Message "Authentication token was not found, use Connect-MSIntuneGraph before using this function"; break
+        if (-not (Test-AuthenticationState)) {
+            throw "Authentication token was not found, use Connect-MSIntuneGraph before using this function"
         }
-        else {
-            $TokenLifeTime = ($Global:AuthenticationHeader.ExpiresOn - (Get-Date).ToUniversalTime()).Minutes
-            if ($TokenLifeTime -le 0) {
-                Write-Warning -Message "Existing token found but has expired, use Connect-MSIntuneGraph to request a new authentication token"; break
-            }
-            else {
-                Write-Verbose -Message "Current authentication token expires in (minutes): $($TokenLifeTime)"
-            }
-        }
+
+        # Silently renew the access token if required, throws a terminating error if renewal is not possible
+        Update-AccessTokenIfRequired
 
         # Set script variable for error action preference
         $ErrorActionPreference = "Stop"
@@ -54,8 +48,8 @@ function New-IntuneWin32AppSupersedence {
     Process {
         # Retrieve Win32 app by ID from parameter input
         Write-Verbose -Message "Querying for Win32 app using ID: $($ID)"
-        $Win32App = Invoke-IntuneGraphRequest -APIVersion "Beta" -Resource "mobileApps/$($ID)" -Method "GET"
-        if ($Win32App -ne $null) {
+        $Win32App = Invoke-MSGraphOperation -Get -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps/$($ID)"
+        if ($null -ne $Win32App) {
             $Win32AppID = $Win32App.id
 
             # Construct supersedence table

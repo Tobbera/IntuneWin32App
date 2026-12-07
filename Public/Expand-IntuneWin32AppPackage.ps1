@@ -59,19 +59,22 @@ function Expand-IntuneWin32AppPackage {
             $ClassImport = Add-Type -AssemblyName "System.IO.Compression.FileSystem" -ErrorAction Stop -Verbose:$false
         }
         catch [System.Exception] {
-            Write-Warning -Message "An error occurred while loading System.IO.Compression.FileSystem assembly. Error message: $($_.Exception.Message)"; break
+            throw "An error occurred while loading System.IO.Compression.FileSystem assembly. Error message: $($_.Exception.Message)"
         }
 
         # Set script variable for error action preference
         $ErrorActionPreference = "Stop"        
     }
     Process {
+        # Resolve relative paths against the current PowerShell location, since .NET methods use the process working directory (#91)
+        $FilePath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($FilePath)
+
         if (Test-Path -Path $FilePath) {
             try {
                 # Read Win32 app meta data
                 Write-Verbose -Message "Attempting to gather required Win32 app meta data from file: $($FilePath)"
                 $IntuneWinMetaData = Get-IntuneWin32AppMetaData -FilePath $FilePath -ErrorAction Stop
-                if ($IntuneWinMetaData -ne $null) {
+                if ($null -ne $IntuneWinMetaData) {
                     # Retrieve Base64 encoded encryption key
                     $Base64Key = $IntuneWinMetaData.ApplicationInfo.EncryptionInfo.EncryptionKey
                     Write-Verbose -Message "Found Base64 encoded encryption key from meta data: $($Base64Key)"
@@ -111,11 +114,11 @@ function Expand-IntuneWin32AppPackage {
                                             Remove-Item -Path $TargetFilePath -Force -ErrorAction Stop
                                         }
                                         catch [System.Exception] {
-                                            Write-Warning -Message "An error occurred while removing existing decoded file: $($TargetFilePathName). Error message: $($_.Exception.Message)"; break
+                                            throw "An error occurred while removing existing decoded file: $($TargetFilePathName). Error message: $($_.Exception.Message)"
                                         }
                                     }
                                     else {
-                                        Write-Warning -Message "Existing file '$($TargetFilePathName)' already exists, use Force parameter to overwrite"; break
+                                        throw "Existing file '$($TargetFilePathName)' already exists, use Force parameter to overwrite"
                                     }
                                 }
 
@@ -185,19 +188,19 @@ function Expand-IntuneWin32AppPackage {
     }
     End {
         # Dispose of objects and release locks
-        if ($CryptoStream -ne $null) {
+        if ($null -ne $CryptoStream) {
             $CryptoStream.Dispose()
         }
-        if ($FileStreamSource -ne $null) {
+        if ($null -ne $FileStreamSource) {
             $FileStreamSource.Dispose()
         }
-        if ($Decryptor -ne $null) {
+        if ($null -ne $Decryptor) {
             $Decryptor.Dispose()
         }
-        if ($FileStreamTarget -ne $null) {
+        if ($null -ne $FileStreamTarget) {
             $FileStreamTarget.Dispose()
         }
-        if ($AES -ne $null) {
+        if ($null -ne $AES) {
             $AES.Dispose()
         }
 

@@ -2,43 +2,43 @@ function Invoke-MSGraphOperation {
     <#
     .SYNOPSIS
         Perform a specific call to Intune Graph API, either as GET, POST, PATCH or DELETE methods.
-        
+
     .DESCRIPTION
         Perform a specific call to Intune Graph API, either as GET, POST, PATCH or DELETE methods.
         This function handles nextLink objects including throttling based on retry-after value from Graph response.
-        
+
     .PARAMETER Get
         Switch parameter used to specify the method operation as 'GET'.
-        
+
     .PARAMETER Post
         Switch parameter used to specify the method operation as 'POST'.
-        
+
     .PARAMETER Patch
         Switch parameter used to specify the method operation as 'PATCH'.
-        
+
     .PARAMETER Put
         Switch parameter used to specify the method operation as 'PUT'.
-        
+
     .PARAMETER Delete
         Switch parameter used to specify the method operation as 'DELETE'.
-        
+
     .PARAMETER Resource
         Specify the full resource path, e.g. deviceManagement/auditEvents.
-        
+
     .PARAMETER Body
         Specify the body construct.
-        
+
     .PARAMETER APIVersion
         Specify to use either 'Beta' or 'v1.0' API version.
-        
+
     .PARAMETER ContentType
         Specify the content type for the graph request.
-        
+
     .NOTES
         Author:      Nickolaj Andersen & Jan Ketil Skanke
         Contact:     @JankeSkanke @NickolajA
         Created:     2020-10-11
-        Updated:     2021-09-08
+        Updated:     2026-01-18
 
         Version history:
         1.0.0 - (2020-10-11) Function created
@@ -47,7 +47,15 @@ function Invoke-MSGraphOperation {
         1.0.3 - (2021-08-19) Fixed bug to handle single result
         1.0.4 - (2021-09-08) Added cross platform support for error details and fixed an error where StreamReader was used but not supported on newer PS versions.
                              Fixed bug to handle empty results when using GET operation.
-    #>    
+        1.0.5 - (2026-01-04) Added sophisticated retry logic with exponential backoff, Retry-After header support, and transient error handling.
+        1.0.6 - (2026-01-04) Implemented automatic token refresh using Update-AccessTokenFromRefreshToken when token expires.
+                             Supports up to 10 retry attempts with intelligent delay calculation based on Graph API throttling responses.
+        1.0.7 - (2026-01-18) Fixed Issue #208: Ensured offline_access scope is included in automatic token refresh to maintain refresh token continuity
+        1.0.8 - (2026-11-03) Empty collection responses now return an empty result instead of the raw response object (#206). Throttled requests without a
+                             Retry-After header are retried with exponential backoff and Retry-After is read correctly on PowerShell 6+ (#203).
+                             JSON bodies are sent as UTF-8 on Windows PowerShell 5.1 (#34). Token renewal works for all flows and missing authentication
+                             throws a terminating error instead of using break (#225, #228).
+    #>
     param(
         [parameter(Mandatory = $true, ParameterSetName = "GET", HelpMessage = "Switch parameter used to specify the method operation as 'GET'.")]
         [switch]$Get,
@@ -96,154 +104,24 @@ function Invoke-MSGraphOperation {
         [ValidateSet("application/json", "image/png")]
         [string]$ContentType = "application/json"
     )
-    Begin {
-        # Check if authentication header exists
-        if ($Global:AuthenticationHeader -eq $null) {
-            Write-Warning -Message "Unable to find authentication header, use Get-AccessToken function before running this function"; break
-        }
-    }
     Process {
-        # Construct list as return value for handling both single and multiple instances in response from call
-        $GraphResponseList = New-Object -TypeName "System.Collections.ArrayList"
-
-        # Construct full URI
-        $GraphURI = "https://graph.microsoft.com/$($APIVersion)/$($Resource)"
-        Write-Verbose -Message "$($PSCmdlet.ParameterSetName) $($GraphURI)"        
-
-        # Call Graph API and get JSON response
+        $method=$PSCmdlet.ParameterSetName
+        $uri="https://graph.microsoft.com/$APIVersion/$Resource"
+        $seen=@{}
+        $results=New-Object 'System.Collections.Generic.List[object]'
         do {
-            try {
-                # Construct table of default request parameters
-                $RequestParams = @{
-                    "Uri" = $GraphURI
-                    "Headers" = $Global:AuthenticationHeader
-                    "Method" = $PSCmdlet.ParameterSetName
-                    "ErrorAction" = "Stop"
-                    "Verbose" = $false
-                }
-
-                switch ($PSCmdlet.ParameterSetName) {
-                    "POST" {
-                        $RequestParams.Add("Body", $Body)
-                        $RequestParams.Add("ContentType", $ContentType)
-                    }
-                    "PATCH" {
-                        $RequestParams.Add("Body", $Body)
-                        $RequestParams.Add("ContentType", $ContentType)
-                    }
-                    "PUT" {
-                        $RequestParams.Add("Body", $Body)
-                        $RequestParams.Add("ContentType", $ContentType)
-                    }
-                }
-
-                # Invoke Graph request
-                $GraphResponse = Invoke-RestMethod @RequestParams
-
-                # Handle paging in response
-                if ($GraphResponse.'@odata.nextLink' -ne $null) {
-                    $GraphResponseList.AddRange($GraphResponse.value) | Out-Null
-                    $GraphURI = $GraphResponse.'@odata.nextLink'
-                    Write-Verbose -Message "NextLink: $($GraphURI)"
-                }
-                else {
-                    # NextLink from response was null, assuming last page but also handle if a single instance is returned
-                    if ($GraphResponse.value) {
-                        $GraphResponseList.AddRange($GraphResponse.value) | Out-Null
-                    }
-                    elseif ($GraphResponse.'@odata.count' -eq 0)  {
-                        # Do nothing to return empty
-                    }
-                    else {
-                        $GraphResponseList.Add($GraphResponse) | Out-Null
-                    }
-
-                    # Set graph response as handled and stop processing loop
-                    $GraphResponseProcess = $false
-                }
+            if ($seen.ContainsKey($uri)) {throw 'Repeated Microsoft Graph pagination URL.'}
+            $seen[$uri]=$true
+            $response=Invoke-IntuneGraphHttp -Uri $uri -Method $method -Body $Body -ContentType $ContentType
+            $isCollection=$null -ne $response -and $null -ne $response.PSObject.Properties['value'] -and ($response.value -is [array] -or $null -eq $response.value)
+            if ($isCollection) {
+                foreach ($item in $response.value) {if ($null -ne $item) {$results.Add($item)}}
+            } elseif ($null -ne $response -and -not ($response -is [string] -and -not $response)) {
+                $results.Add($response)
             }
-            catch [System.Exception] {
-                # Capture current error
-                $ExceptionItem = $PSItem
-
-                # Construct response error custom object for cross platform support
-                $ResponseBody = [PSCustomObject]@{
-                    "ErrorMessage" = [string]::Empty
-                    "ErrorCode" = [string]::Empty
-                }
-
-                # Read response error details differently depending PSVersion
-                switch ($PSVersionTable.PSVersion.Major) {
-                    "5" {
-                        # Read the response stream
-                        $StreamReader = New-Object -TypeName "System.IO.StreamReader" -ArgumentList @($ExceptionItem.Exception.Response.GetResponseStream())
-                        $StreamReader.BaseStream.Position = 0
-                        $StreamReader.DiscardBufferedData()
-                        $ResponseReader = ($StreamReader.ReadToEnd() | ConvertFrom-Json)
-
-                        # Set response error details
-                        $ResponseBody.ErrorMessage = $ResponseReader.error.message
-                        $ResponseBody.ErrorCode = $ResponseReader.error.code
-                    }
-                    default {
-                        $ErrorDetails = $ExceptionItem.ErrorDetails.Message | ConvertFrom-Json
-
-                        # Set response error details
-                        $ResponseBody.ErrorMessage = $ErrorDetails.error.message
-                        $ResponseBody.ErrorCode = $ErrorDetails.error.code
-                    }
-                }              
-
-                switch ($ExceptionItem.Exception.Response.StatusCode) {
-                    "TooManyRequests" {
-                        # Detected throttling based from response status code
-                        $RetryInSeconds = $ExceptionItem.Exception.Response.Headers["Retry-After"]
-
-                        if ($RetryInSeconds -ne $null) {
-                            # Wait for given period of time specified in response headers
-                            Write-Warning -Message "Graph is throttling the request, will retry in '$($RetryInSeconds)' seconds"
-                            Start-Sleep -Seconds $RetryInSeconds
-                        }
-                        else {
-                            Write-Warning -Message "Graph is throttling the request, will retry in default '300' seconds"
-                            Start-Sleep -Seconds 300
-                        }
-                    }
-                    "GatewayTimeout" {
-                        Write-Warning -Message "Graph returned Gateway Timeout for the request, will retry in default '60' seconds"
-                        Start-Sleep -Seconds 60
-                    }
-                    default {
-                        # Convert status code to integer for output
-                        $HttpStatusCodeInteger = ([int][System.Net.HttpStatusCode]$ExceptionItem.Exception.Response.StatusCode)
-
-                        switch ($PSCmdlet.ParameterSetName) {
-                            "GET" {
-                                # Output warning message that the request failed with error message description from response stream
-                                Write-Warning -Message "Graph request failed with status code '$($HttpStatusCodeInteger) ($($ExceptionItem.Exception.Response.StatusCode))'. Error details: $($ResponseBody.ErrorCode) - $($ResponseBody.ErrorMessage)"
-    
-                                # Set graph response as handled and stop processing loop
-                                $GraphResponseProcess = $false
-                            }
-                            default {
-                                # Construct new custom error record
-                                $SystemException = New-Object -TypeName "System.Management.Automation.RuntimeException" -ArgumentList ("{0}: {1}" -f $ResponseBody.ErrorCode, $ResponseBody.ErrorMessage)
-                                $ErrorRecord = New-Object -TypeName "System.Management.Automation.ErrorRecord" -ArgumentList @($SystemException, $ErrorID, [System.Management.Automation.ErrorCategory]::NotImplemented, [string]::Empty)
-    
-                                # Throw a terminating custom error record
-                                $PSCmdlet.ThrowTerminatingError($ErrorRecord)
-                            }
-                        }
-    
-                        # Set graph response as handled and stop processing loop
-                        $GraphResponseProcess = $false
-                    }
-                }
-            }
-        }
-        until ($GraphResponseProcess -eq $false)
-
-        # Handle return value
-        return $GraphResponseList
+            $uri=[string]$response.'@odata.nextLink'
+            if ($uri -and ($method -ne 'GET' -or -not $isCollection)) {throw 'Unexpected Graph pagination.'}
+        } while ($uri)
+        return $results.ToArray()
     }
 }

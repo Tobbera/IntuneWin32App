@@ -27,6 +27,9 @@ function Add-IntuneWin32AppAssignmentAllDevices {
     .PARAMETER DeliveryOptimizationPriority
         Specify to download content in the background using default value of 'notConfigured', or set to download in foreground using 'foreground'.
 
+    .PARAMETER AutoUpdateSupersededApps
+        Specify to automatically update superseded app using default value of 'notConfigured'.
+
     .PARAMETER EnableRestartGracePeriod
         Specify whether Restart Grace Period functionality for this assignment should be configured, additional parameter input using at least RestartGracePeriod and RestartCountDownDisplay is required.
 
@@ -42,6 +45,9 @@ function Add-IntuneWin32AppAssignmentAllDevices {
     .PARAMETER FilterName
         Specify the name of an existing Filter.
 
+    .PARAMETER FilterID
+        Specify the ID of an existing Filter, as an alternative to FilterName.
+
     .PARAMETER FilterMode
         Specify the filter mode of the specified Filter, e.g. Include or Exclude.
 
@@ -56,6 +62,7 @@ function Add-IntuneWin32AppAssignmentAllDevices {
         1.0.1 - (2021-04-01) Updated token expired message to a warning instead of verbose output
         1.0.2 - (2021-08-31) Updated to use new authentication header
         1.0.3 - (2023-09-04) Updated with Test-AccessToken function
+        1.0.4 - (2026-01-18) Added AutoUpdateSupersededApps parameter for automatic supersedence updates
     #>
     [CmdletBinding(SupportsShouldProcess = $true)]
     param(
@@ -90,6 +97,11 @@ function Add-IntuneWin32AppAssignmentAllDevices {
         [ValidateSet("notConfigured", "foreground")]
         [string]$DeliveryOptimizationPriority = "notConfigured",
 
+        [parameter(Mandatory = $false, HelpMessage = "Specify to automatically update superseded app using default value of 'notConfigured'.")]
+        [ValidateNotNullOrEmpty()]
+        [ValidateSet("notConfigured", "enabled", "unknownFutureValue")]
+        [string]$AutoUpdateSupersededApps = "notConfigured",
+
         [parameter(Mandatory = $false, HelpMessage = "Specify whether Restart Grace Period functionality for this assignment should be configured, additional parameter input using at least RestartGracePeriod and RestartCountDownDisplay is required.")]
         [ValidateNotNullOrEmpty()]
         [bool]$EnableRestartGracePeriod = $false,
@@ -103,7 +115,7 @@ function Add-IntuneWin32AppAssignmentAllDevices {
         [ValidateNotNullOrEmpty()]
         [ValidateRange(1, 240)]
         [int]$RestartCountDownDisplay = 15,
-        
+
         [parameter(Mandatory = $false, HelpMessage = "Specify a count in minutes for snoozing the restart notification, if not specified the snooze functionality is now allowed.")]
         [ValidateNotNullOrEmpty()]
         [ValidateRange(1, 712)]
@@ -113,30 +125,34 @@ function Add-IntuneWin32AppAssignmentAllDevices {
         [ValidateNotNullOrEmpty()]
         [string]$FilterName,
 
+        [parameter(Mandatory = $false, HelpMessage = "Specify the ID of an existing Filter, as an alternative to FilterName.")]
+        [ValidateNotNullOrEmpty()]
+        [string]$FilterID,
+
         [parameter(Mandatory = $false, HelpMessage = "Specify the filter mode of the specified Filter, e.g. Include or Exclude.")]
         [ValidateSet("Include", "Exclude")]
         [string]$FilterMode
     )
     Begin {
         # Ensure required authentication header variable exists
-        if ($Global:AuthenticationHeader -eq $null) {
-            Write-Warning -Message "Authentication token was not found, use Connect-MSIntuneGraph before using this function"; break
-        }
-        else {
-            if ((Test-AccessToken) -eq $false) {
-                Write-Warning -Message "Existing token found but has expired, use Connect-MSIntuneGraph to request a new authentication token"; break
-            }
+        if (-not (Test-AuthenticationState)) {
+            throw "Authentication token was not found, use Connect-MSIntuneGraph before using this function"
         }
 
         # Set script variable for error action preference
         $ErrorActionPreference = "Stop"
 
-        # Validate that Available parameter input datetime object is in the past if the Deadline parameter is not passed on the command line
-        if ($PSBoundParameters["AvailableTime"]) {
-            if (-not($PSBoundParameters["DeadlineTime"])) {
-                if ($AvailableTime -gt (Get-Date).AddDays(-1)) {
-                    Write-Warning -Message "Validation failed for parameter input, available date time needs to be before the current used 'as soon as possible' deadline date and time, with a offset of 1 day"; break
-                }
+        # Validate that AutoUpdateSupersededApps is only allowed with Intent equals available
+        if ($PSBoundParameters["AutoUpdateSupersededApps"]) {
+            if ($PSBoundParameters["Intent"] -ne "available") {
+                throw "Validation failed for parameter input, AutoUpdateSupersededApps is only allowed with Intent equals available."
+            }
+        }
+
+        # Validate that Deadline parameter input datetime object is after the Available parameter input datetime object when both are passed on the command line
+        if ($PSBoundParameters["AvailableTime"] -and $PSBoundParameters["DeadlineTime"]) {
+            if ($DeadlineTime -lt $AvailableTime) {
+                throw "Validation failed for parameter input, deadline date time needs to be after the available date time"
             }
         }
 
@@ -144,7 +160,7 @@ function Add-IntuneWin32AppAssignmentAllDevices {
         if ($PSBoundParameters["DeadlineTime"]) {
             if (-not($PSBoundParameters["AvailableTime"])) {
                 if ($DeadlineTime -lt (Get-Date)) {
-                    Write-Warning -Message "Validation failed for parameter input, deadline date time needs to be after the current used 'as soon as possible' available date and time"; break
+                    throw "Validation failed for parameter input, deadline date time needs to be after the current used 'as soon as possible' available date and time"
                 }
             }
         }
@@ -164,7 +180,7 @@ function Add-IntuneWin32AppAssignmentAllDevices {
         if (-not($PSBoundParameters["RestartNotificationSnooze"])) {
             [System.Object]$RestartNotificationSnooze = $null
             Write-Verbose -Message "RestartNotificationSnooze parameter was not specified, which means 'Allow user to snooze the restart notification' functionality will be disabled for this assignment"
-        }        
+        }
     }
     Process {
         # Get Filter object if parameter is passed on command line
@@ -175,9 +191,9 @@ function Add-IntuneWin32AppAssignmentAllDevices {
             # Ensure a Filter exist by given name from parameter input
             Write-Verbose -Message "Querying for specified Filter: $($FilterName)"
             $AssignmentFilters = Invoke-MSGraphOperation -Get -APIVersion "Beta" -Resource "deviceManagement/assignmentFilters" -Verbose
-            if ($AssignmentFilters -ne $null) {
-                $AssignmentFilter = $AssignmentFilters | Where-Object { $PSItem.displayName -eq $FilterName }
-                if ($AssignmentFilter -ne $null) {
+            if ($null -ne $AssignmentFilters) {
+                $AssignmentFilter = $AssignmentFilters | Where-Object { $_.displayName -like $FilterName }
+                if ($null -ne $AssignmentFilter) {
                     Write-Verbose -Message "Found Filter with display name '$($AssignmentFilter.displayName)' and id: $($AssignmentFilter.id)"
                 }
                 else {
@@ -186,18 +202,29 @@ function Add-IntuneWin32AppAssignmentAllDevices {
             }
         }
 
+        # Use Filter ID directly if parameter is passed on command line, e.g. from the FilterID property returned by Get-IntuneWin32AppAssignment
+        if ($PSBoundParameters["FilterID"]) {
+            if ([string]::IsNullOrEmpty($FilterMode)) {
+                $FilterMode = "Include"
+            }
+            $FilterMode = $FilterMode.ToLower()
+            $AssignmentFilter = [PSCustomObject]@{
+                "id" = $FilterID
+            }
+        }
+
         # Retrieve Win32 app by ID from parameter input
         Write-Verbose -Message "Querying for Win32 app using ID: $($ID)"
-        $Win32App = Invoke-IntuneGraphRequest -APIVersion "Beta" -Resource "mobileApps/$($ID)" -Method "GET"
-        if ($Win32App -ne $null) {
+        $Win32App = Invoke-MSGraphOperation -Get -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps/$($ID)"
+        if ($null -ne $Win32App) {
             $Win32AppID = $Win32App.id
 
             # Construct target assignment body
             $TargetAssignment = @{
                 "@odata.type" = "#microsoft.graph.allDevicesAssignmentTarget"
-                "deviceAndAppManagementAssignmentFilterId" = if ($AssignmentFilter -ne $null) { $AssignmentFilter.id } else { $null }
-                "deviceAndAppManagementAssignmentFilterType" = if ($AssignmentFilter -ne $null) { $FilterMode } else { "none" }
-            } 
+                "deviceAndAppManagementAssignmentFilterId" = if ($null -ne $AssignmentFilter) { $AssignmentFilter.id } else { $null }
+                "deviceAndAppManagementAssignmentFilterType" = if ($null -ne $AssignmentFilter) { $FilterMode } else { "none" }
+            }
 
             # Construct table for Win32 app assignment body
             $Win32AppAssignmentBody = [ordered]@{
@@ -214,6 +241,13 @@ function Add-IntuneWin32AppAssignmentAllDevices {
                 "installTimeSettings" = $null
             }
             $Win32AppAssignmentBody.Add("settings", $SettingsTable)
+
+            # Amend autoUpdateSettings property if Intent equals available and the app supersedes another app
+            if (($Intent -eq "available") -and ($Win32App.supersededAppCount -gt 0)) {
+                $Win32AppAssignmentBody.settings.autoUpdateSettings = @{
+                    "autoUpdateSupersededAppsState" = $AutoUpdateSupersededApps
+                }
+            }
 
             # Amend installTimeSettings property if Available parameter is specified
             if (($PSBoundParameters["AvailableTime"]) -and (-not($PSBoundParameters["DeadlineTime"]))) {
@@ -258,18 +292,21 @@ function Add-IntuneWin32AppAssignmentAllDevices {
                 }
             }
 
-            $DuplicateAssignment = Test-IntuneWin32AppAssignment -ID $Win32AppID -Target "AllDevices"
+            $DuplicateAssignment = Test-IntuneWin32AppAssignment -ID $Win32AppID -Target "AllDevices" -Intent $Intent
             if ($DuplicateAssignment -eq $false) {
                 try {
                     # Attempt to call Graph and create new assignment for Win32 app
-                    $Win32AppAssignmentResponse = Invoke-IntuneGraphRequest -APIVersion "Beta" -Resource "mobileApps/$($Win32AppID)/assignments" -Method "POST" -Body ($Win32AppAssignmentBody | ConvertTo-Json) -ContentType "application/json" -ErrorAction Stop
+                    if ($PSCmdlet.ShouldProcess("deviceAppManagement/mobileApps/$($Win32AppID)/assignments", "POST")) {
+                        $Win32AppAssignmentResponse = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps/$($Win32AppID)/assignments" -Body ($Win32AppAssignmentBody | ConvertTo-Json) -ErrorAction Stop
+                    }
                     if ($Win32AppAssignmentResponse.id) {
                         Write-Verbose -Message "Successfully created Win32 app assignment with ID: $($Win32AppAssignmentResponse.id)"
                         Write-Output -InputObject $Win32AppAssignmentResponse
                     }
                 }
                 catch [System.Exception] {
-                    Write-Warning -Message "An error occurred while creating a Win32 app assignment: $($TargetFilePath). Error message: $($_.Exception.Message)"
+                    Write-Warning -Message "An error occurred while creating a Win32 app assignment. Error message: $($_.Exception.Message)"
+                    $PSCmdlet.ThrowTerminatingError($_)
                 }
             }
         }

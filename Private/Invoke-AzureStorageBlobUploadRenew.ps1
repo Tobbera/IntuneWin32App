@@ -1,29 +1,18 @@
+# Adapted from upstream PR #246 / #221. Resource is already route-qualified.
 function Invoke-AzureStorageBlobUploadRenew {
-    <#
-    .SYNOPSIS
-        Renew the SAS URI.
-
-    .DESCRIPTION
-        Renew the SAS URI.
-
-        This is a modified function that was originally developed by Dave Falkus and is available here:
-        https://github.com/microsoftgraph/powershell-intune-samples/blob/master/LOB_Application/Win32_Application_Add.ps1
-
-    .NOTES
-        Author:      Nickolaj Andersen
-        Contact:     @NickolajA
-        Created:     2020-01-04
-        Updated:     2021-03-15
-
-        Version history:
-        1.0.0 - (2020-01-04) Function created
-        1.0.1 - (2021-03-15) Fixed an issue where SAS Uri renewal wasn't working correctly
-    #>    
-    param(
-        [parameter(Mandatory = $true)]
-        [ValidateNotNullOrEmpty()]
-        [string]$Resource
-    )
-    $RenewSASURIRequest = Invoke-IntuneGraphRequest -APIVersion "Beta" -Resource "$($Resource)/renewUpload" -Method "POST" -Body "{}"
-    $FilesProcessingRequest = Wait-IntuneWin32AppFileProcessing -Stage "AzureStorageUriRenewal" -Resource $Resource
+    param([Parameter(Mandatory)][string]$Resource)
+    if ($Resource -notmatch '^deviceAppManagement/mobileApps/[^?]+/files/[^/?]+$') {
+        throw 'Invalid Intune content file resource for SAS renewal.'
+    }
+    $null=Invoke-MSGraphOperation -Post -APIVersion Beta -Resource "$Resource/renewUpload" -Body '{}'
+    for ($i=0;$i -lt 24;$i++) {
+        $result=Invoke-MSGraphOperation -Get -APIVersion Beta -Resource $Resource
+        if ($result.uploadState -eq 'azureStorageUriRenewalSuccess') {
+            Assert-IntuneStorageUri $result.azureStorageUri
+            return $result.azureStorageUri
+        }
+        if ($result.uploadState -in @('azureStorageUriRenewalFailed','azureStorageUriRenewalTimedOut')) {throw 'SAS renewal failed.'}
+        if ($i -lt 23) {Start-Sleep -Seconds 5}
+    }
+    throw 'SAS renewal did not complete within the polling limit.'
 }

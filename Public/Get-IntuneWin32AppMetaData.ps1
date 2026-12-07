@@ -53,17 +53,20 @@ function Get-IntuneWin32AppMetaData {
             $ClassImport = Add-Type -AssemblyName "System.IO.Compression.FileSystem" -ErrorAction Stop -Verbose:$false
         }
         catch [System.Exception] {
-            Write-Warning -Message "An error occurred while loading System.IO.Compression.FileSystem assembly. Error message: $($_.Exception.Message)"; break
+            throw "An error occurred while loading System.IO.Compression.FileSystem assembly. Error message: $($_.Exception.Message)"
         }
     }
     Process {
+        # Resolve relative paths against the current PowerShell location, since .NET methods use the process working directory (#91)
+        $FilePath = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($FilePath)
+
         try {
             # Attempt to open compressed .intunewin archive file from parameter input
             $IntuneWin32AppFile = [System.IO.Compression.ZipFile]::OpenRead($FilePath)
     
             # Attempt to extract meta data from .intunewin file
             try {
-                if ($IntuneWin32AppFile -ne $null) {
+                if ($null -ne $IntuneWin32AppFile) {
                     # Determine the detection.xml file inside zip archive
                     $DetectionXMLFile = $IntuneWin32AppFile.Entries | Where-Object { $_.Name -like "detection.xml" }
                     
@@ -82,13 +85,19 @@ function Get-IntuneWin32AppMetaData {
                     # Handle return value with XML content from detection.xml
                     return $DetectionXMLContent
                 }
+                else {
+                    Write-Warning -Message "Unable to open .intunewin file, file object is null"
+                    return $null
+                }
             }
             catch [System.Exception] {
                 Write-Warning -Message "An error occurred while reading application information from detection.xml file. Error message: $($_.Exception.Message)"
+                return $null
             }
         }
         catch [System.Exception] {
             Write-Warning -Message "An error occurred while attempting to open compressed '$($FilePath)' file. Error message: $($_.Exception.Message)"
+            return $null
         }
     }
 }

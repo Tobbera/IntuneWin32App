@@ -43,7 +43,7 @@ function Invoke-IntuneGraphHttp {
                 $parsed=[guid]::Empty
                 if ($response -and $response.Headers -and [guid]::TryParse([string]$response.Headers['request-id'],[ref]$parsed)) {$requestId=$parsed.ToString()}
                 $utc=[DateTimeOffset]::UtcNow.ToString('o')
-                throw "Microsoft Graph $Method failed (HTTP $status). Operation=$operation; UTC=$utc; RequestId=$requestId; ClientRequestId=$clientRequestId. Inspect publication journal before retrying."
+                throw "Microsoft Graph $Method failed (HTTP $status). Operation=$operation; UTC=$utc; RequestId=$requestId; ClientRequestId=$clientRequestId. Inspect Intune before retrying."
             }
             $seconds=0
             $header=$response.Headers['Retry-After']

@@ -14,7 +14,7 @@
         Write-Host "PASS: $message"
     }
     $module=Import-Module (Join-Path $root 'IntuneWin32App.psd1') -Force -PassThru -ErrorAction Stop
-    Assert-Equal '1.5.0.1' $module.Version.ToString() 'module imports without MSAL.PS dependency'
+    Assert-Equal '1.5.0.2' $module.Version.ToString() 'module imports without MSAL.PS dependency'
     foreach ($file in Get-ChildItem (Join-Path $root 'Private'),(Join-Path $root 'Public') -Filter '*.ps1') {
         . $file.FullName
     }
@@ -128,6 +128,8 @@ public class OfflineGraphException : Exception {
         $state.Mode='Fail';$state.Status=503;$state.Calls=0
         Assert-Throws {Invoke-MSGraphOperation -Post -Resource 'deviceAppManagement/mobileApps' -Body '{}'} 'ambiguous POST failure stops' '*HTTP 503*'
         Assert-Equal 1 $state.Calls 'no automatic POST retry on 503'
+        Assert-Throws {Invoke-MSGraphOperation -Post -Resource 'deviceAppManagement/mobileApps' -Body '{}'} 'failure includes safe operation and correlation ID' '*Operation=CreateApp*UTC=*RequestId=*ClientRequestId=*'
+        Assert-Equal $true $state.Headers.ContainsKey('client-request-id') 'correlation header sent'
         $state.Mode='Fail';$state.Status=400
         Assert-Throws {Invoke-MSGraphOperation -Get -Resource 'deviceAppManagement/mobileApps'} 'GET failure is terminating, no false empty result' '*HTTP 400*'
         $state.Mode='Retry';$state.Calls=0

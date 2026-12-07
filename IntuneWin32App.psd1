@@ -11,7 +11,7 @@
 RootModule = 'IntuneWin32App.psm1'
 
 # Version number of this module.
-ModuleVersion = '1.5.0.1'
+ModuleVersion = '1.5.0.2'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -29,7 +29,7 @@ CompanyName = 'MSEndpointMgr.com'
 Copyright = '(c) 2020 Nickolaj Andersen. All rights reserved.'
 
 # Description of the functionality provided by this module
-Description = 'Provides a set of functions to manage Win32 apps in Microsoft Endpoint Manager (Intune).'
+Description = 'Tobbera Modified Build - Win32 app management for Microsoft Intune, based on MSEndpointMgr upstream 1.5.0.'
 
 # Minimum version of the Windows PowerShell engine required by this module
 PowerShellVersion = '5.0'

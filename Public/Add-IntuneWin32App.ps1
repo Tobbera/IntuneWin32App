@@ -513,6 +513,7 @@ function Add-IntuneWin32App {
 
                 # Create the Win32 app
                 Write-Verbose -Message "Attempting to create Win32 app using constructed body converted to JSON content"
+                Write-Host '[1/6] Create Intune app' -ForegroundColor Cyan
                 $Win32MobileAppRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps" -Body ($Win32AppBody | ConvertTo-Json -Depth 20)
                 if ($Win32MobileAppRequest.'@odata.type' -notlike "#microsoft.graph.win32LobApp") {
                     Write-Warning -Message "Failed to create Win32 app. Body omitted."
@@ -536,6 +537,7 @@ function Add-IntuneWin32App {
 
                     # Create Content Version for the Win32 app
                     Write-Verbose -Message "Attempting to create contentVersions resource for the Win32 app"
+                    Write-Host '[2/6] Create content version' -ForegroundColor Cyan
                     $Win32MobileAppContentVersionRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps/$($Win32MobileAppRequest.id)/microsoft.graph.win32LobApp/contentVersions" -Body "{}"
                     if ([string]::IsNullOrEmpty($Win32MobileAppContentVersionRequest.id)) {
                         throw "Failed to create contentVersions resource for Win32 app"
@@ -559,6 +561,7 @@ function Add-IntuneWin32App {
                             }
 
                             # Create the contentVersions files resource
+                            Write-Host '[3/6] Create content file' -ForegroundColor Cyan
                             $Win32MobileAppFileContentRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps/$($Win32MobileAppRequest.id)/microsoft.graph.win32LobApp/contentVersions/$($Win32MobileAppContentVersionRequest.id)/files" -Body ($Win32AppFileBody | ConvertTo-Json)
                             if ([string]::IsNullOrEmpty($Win32MobileAppFileContentRequest.id)) {
                                 throw "Failed to create Azure Storage blob for contentVersions/files resource for Win32 app"
@@ -567,6 +570,7 @@ function Add-IntuneWin32App {
                                 # Wait for the Win32 app file content URI to be created
                                 Write-Verbose -Message "Waiting for Intune service to process contentVersions/files request"
                                 $FilesUri = "deviceAppManagement/mobileApps/$($Win32MobileAppRequest.id)/microsoft.graph.win32LobApp/contentVersions/$($Win32MobileAppContentVersionRequest.id)/files/$($Win32MobileAppFileContentRequest.id)"
+                                Write-Host '[4/6] Wait for Azure Storage URI, then upload' -ForegroundColor Cyan
                                 $ContentVersionsFiles = Wait-IntuneWin32AppFileProcessing -Stage "AzureStorageUriRequest" -Resource $FilesUri
 
                                 # Upload .intunewin file to Azure Storage blob
@@ -589,6 +593,7 @@ function Add-IntuneWin32App {
 
                                 # Create file commit request
                                 $CommitResource = "mobileApps/$($Win32MobileAppRequest.id)/microsoft.graph.win32LobApp/contentVersions/$($Win32MobileAppContentVersionRequest.id)/files/$($Win32MobileAppFileContentRequest.id)/commit"
+                                Write-Host '[5/6] Commit uploaded content' -ForegroundColor Cyan
                                 $Win32AppFileCommitRequest = Invoke-MSGraphOperation -Post -APIVersion "Beta" -Resource "deviceAppManagement/$($CommitResource)" -Body ($IntuneWinFileEncryptionInfo | ConvertTo-Json -Depth 10)
 
                                 # Wait for Intune service to process the commit file request
@@ -610,6 +615,7 @@ function Add-IntuneWin32App {
                                             "committedContentVersion" = $Win32MobileAppContentVersionRequest.id
                                             "fileName" = [System.IO.Path]::GetFileName($FilePath)
                                         }
+                                        Write-Host '[6/6] Activate committed content' -ForegroundColor Cyan
                                         $Win32AppFileCommitBodyRequest = Invoke-MSGraphOperation -Patch -APIVersion "Beta" -Resource "deviceAppManagement/mobileApps/$($Win32MobileAppRequest.id)" -Body ($Win32AppFileCommitBody | ConvertTo-Json)
 
                                         # Handle return output

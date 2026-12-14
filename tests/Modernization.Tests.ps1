@@ -14,7 +14,7 @@
         Write-Host "PASS: $message"
     }
     $module=Import-Module (Join-Path $root 'IntuneWin32App.psd1') -Force -PassThru -ErrorAction Stop
-    Assert-Equal '1.5.0.2' $module.Version.ToString() 'module imports without MSAL.PS dependency'
+    Assert-Equal '1.5.0.3' $module.Version.ToString() 'module imports without MSAL.PS dependency'
     foreach ($file in Get-ChildItem (Join-Path $root 'Private'),(Join-Path $root 'Public') -Filter '*.ps1') {
         . $file.FullName
     }
@@ -148,6 +148,22 @@ public class OfflineGraphException : Exception {
         $state.Mode='Finalize'
         $null=Invoke-AzureStorageBlobUploadFinalize -StorageUri $sas -ChunkID @('AA==','AQ==')
         Assert-Equal $true ([Text.Encoding]::UTF8.GetString($state.Body) -match '<Latest>AA==</Latest>') 'block list submitted'
+        # Large-file arithmetic without creating a multi-GB test file or making network calls.
+        $blockSize=6MB
+        foreach ($length in @([long]2147483647,[long]2147483648,[long]4294967296,[long]5596449008,[long](30GB))) {
+            $count=[int][Math]::Ceiling($length/$blockSize)
+            $total=[long]0
+            for ($block=0;$block -lt $count;$block++) {
+                $offset=[long]$block*$blockSize
+                $need=Get-IntuneUploadBlockLength -Length $length -Offset $offset -BlockSize $blockSize
+                if ($need -le 0 -or $need -gt $blockSize -or $need -isnot [int]) {throw "Invalid block length for $length at $offset"}
+                $total+=$need
+            }
+            Assert-Equal $length $total "all blocks cover $length bytes exactly"
+        }
+        Assert-Equal $blockSize (Get-IntuneUploadBlockLength -Length 5596449008 -Offset 0 -BlockSize $blockSize) 'AutoCAD first block fits Int32'
+        Assert-Equal 1 (Get-IntuneUploadBlockLength -Length (6MB+1) -Offset 6MB -BlockSize $blockSize) 'one-byte final block'
+        Assert-Throws {Get-IntuneUploadBlockLength -Length 10 -Offset 10 -BlockSize 6MB} 'out-of-range block rejected' '*Invalid upload block bounds*'
         # Exercise real upload orchestrator with controlled chunk/renew/finalize outcomes.
         $state.UploadMode='Renew';$state.UploadCalls=0;$state.Renewals=0;$state.Finalized=0
         function Invoke-AzureStorageBlobUploadChunk {

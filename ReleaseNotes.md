@@ -254,3 +254,8 @@
 
 ## 1.0.0
 - Initial release, se README.md for documentation.
+
+## Tobbera Modified Build 1.5.0.3 (candidate, 2026-12-14)
+- Correct native upload block length arithmetic for files larger than Int32.MaxValue. Use Int64 for file length and offsets, narrow only the bounded block size.
+- Check the Azure block count before narrowing. Keep existing block size, retry and SAS renewal semantics.
+- Offline boundary regression covers the reported 5,596,449,008-byte payload and 30 GiB. Live large upload pending.

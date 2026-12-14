@@ -11,7 +11,7 @@
 RootModule = 'IntuneWin32App.psm1'
 
 # Version number of this module.
-ModuleVersion = '1.5.0.2'
+ModuleVersion = '1.5.0.3'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()

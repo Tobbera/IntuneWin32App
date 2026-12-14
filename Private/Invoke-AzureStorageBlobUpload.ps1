@@ -1,5 +1,13 @@
 # Adapted from upstream IntuneWin32App 1.5.0 and PR #246.
 # 6 MiB blocks, bounded retries, same-blob renewal and redacted errors.
+# File sizes and offsets remain Int64. BinaryReader.ReadBytes only receives a bounded block size.
+function Get-IntuneUploadBlockLength {
+    param([long]$Length,[long]$Offset,[int]$BlockSize)
+    if ($Length -le 0 -or $Offset -lt 0 -or $Offset -ge $Length -or $BlockSize -le 0) {
+        throw 'Invalid upload block bounds.'
+    }
+    return [int][Math]::Min([long]$BlockSize, [long]($Length - $Offset))
+}
 function Invoke-AzureStorageBlobUpload {
     param([Parameter(Mandatory)][string]$StorageUri,[Parameter(Mandatory)][string]$FilePath,[Parameter(Mandatory)][string]$Resource)
     $ErrorActionPreference='Stop'
@@ -19,14 +27,15 @@ function Invoke-AzureStorageBlobUpload {
     try {
         $length=$reader.BaseStream.Length
         if ($length -le 0) {throw 'Cannot upload empty content.'}
-        $count=[int][Math]::Ceiling($length/$size)
-        if ($count -gt 50000) {throw 'Content exceeds Azure Storage block count limit.'}
+        $blockCount=[Math]::Ceiling($length/$size)
+        if ($blockCount -gt 50000) {throw 'Content exceeds Azure Storage block count limit.'}
+        $count=[int]$blockCount
         Start-Sleep -Seconds 2
         for ($i=0;$i -lt $count;$i++) {
             Update-AccessTokenIfRequired -RenewalThresholdMinutes 10
             if ($timer.ElapsedMilliseconds -ge 450000) {$StorageUri=Update-UploadSas $StorageUri}
             $id=[Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($i.ToString('000000')))
-            $need=[int][Math]::Min($size,$length-([long]$i*$size))
+            $need=Get-IntuneUploadBlockLength -Length $length -Offset ([long]$i*$size) -BlockSize $size
             $bytes=$reader.ReadBytes($need)
             if ($bytes.Length -ne $need) {throw 'Content changed or was truncated during upload.'}
             Write-Progress -Activity 'Uploading Intune content' -Status "Block $($i+1) of $count" -PercentComplete (($i+1)*100/$count)
